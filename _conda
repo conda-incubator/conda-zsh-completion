@@ -426,38 +426,43 @@ except (KeyError, KeyboardInterrupt):
 }
 
 __conda_commands(){
-    local -a package maint environment help config special tmp
+    local -a package maint environment config special tmp
     package=(
-        search:'Search for packages and display their information.'
+        search:'Search for packages and display associated information using the MatchSpec format.'
         install:'Install a list of packages into a specified conda environment.'
     )
     maint=(
-        update:'Update conda packages.'
+        update:'Update conda packages to the latest compatible version.'
+        upgrade:'Alias for conda update'
         clean:'Remove unused packages and caches.'
+        notices:'Retrieve latest channel notifications.'
     )
     environment=(
         info:'Display information about current conda install.'
         create:'Create a new conda environment from a list of specified packages.'
-        list:'List linked packages in a conda environment.'
+        list:'List installed packages in a conda environment.'
         remove:'Remove a list of packages from a specified conda environment.'
         uninstall:'Alias for conda remove'
-        activate:'Activate an environment; alias for source activate'
-        deactivate:'Deactivate an environment; alias for source deactivate'
-    )
-    help=(
-        help:'Displays a list of available conda commands and their help strings.'
+        compare:'Compare packages between conda environments.'
+        doctor:'Display a health report for your environment.'
+        check:'Display a health report for your environment (alias for doctor).'
+        export:'Export a conda environment to a file.'
+        rename:'Rename an existing environment.'
+        activate:'Activate a conda environment.'
+        deactivate:'Deactivate the current active conda environment.'
     )
     config=(
         config:'Modify configuration values in .condarc.'
+        plugins:'Manage conda plugins.'
     )
     special=(
-        run:'Launches an application installed with Conda.'
-        init:'Initialize conda into a regular environment. (EXPERIMENTAL)'
-        package:'Low-level conda package utility. (EXPERIMENTAL)'
-        bundle:'Create or extract a "bundle package" (EXPERIMENTAL)'
+        run:'Run an executable in a conda environment.'
+        init:'Initialize conda for shell interaction.'
+        package:'Create low-level conda packages. (EXPERIMENTAL)'
+        commands:'List all available conda subcommands (including those from plugins). Generally only used by tab-completion.'
     )
     external=(
-        env:'Manage environments.'
+        env:'Create and manage conda environments.'
         build:'tool for building conda packages'
         )
 
@@ -468,12 +473,11 @@ __conda_commands(){
         _describe -t package_commands "package commands" package
         _describe -t maint_commands "maint commands" maint
         _describe -t environment_commands "environment commands" environment
-        _describe -t help_commands "help commands"  help
         _describe -t config_commands "config commands"  config
         _describe -t special_commands "special commands"  special
         _describe -t external_commands "external commands"  external
     else
-        _describe "conda commands" package -- maint -- environment -- help -- config -- special -- external
+        _describe "conda commands" package -- maint -- environment -- config -- special -- external
     fi
 }
 
