@@ -94,6 +94,15 @@
 # CHANGELOG
 # ---------
 #
+# * v0.13
+#
+#    * Modernize command and option completion for conda 26.10.0 (esc)
+#    * Add completion for compare, doctor/check, export, notices, plugins,
+#      rename, commands, and upgrade (esc)
+#    * Add conda run completion (esc)
+#    * Complete configuration keys dynamically from conda config (esc)
+#    * Fix available-package completion for Conda JSON errors and stale caches (esc)
+#
 # * v0.12
 #
 #    * fix licence link syntax in README (#71 esc)
@@ -262,17 +271,18 @@ __conda_package_available(){
     zstyle ":completion:${curcontext}:" cache-policy __conda_caching_policy
     local -a available_packages
     if _cache_invalid conda_available_packages || ! _retrieve_cache conda_available_packages ; then
-        available_packages=($(conda search --use-index-cache --json |
+        available_packages=($(conda search --json '*' |
         python -c "
 import json, sys
-parsed = json.load(sys.stdin)
 try:
-    for k in parsed.keys():
-        print(k)
-except KeyboardInterrupt:
+    parsed = json.load(sys.stdin)
+    if isinstance(parsed, dict) and not parsed.get('error'):
+        for package in parsed.keys():
+            print(package)
+except (json.JSONDecodeError, KeyboardInterrupt):
     pass
         "))
-        _store_cache conda_available_packages available_packages
+        (( $#available_packages )) && _store_cache conda_available_packages available_packages
     fi
     print -l $available_packages
 
@@ -284,45 +294,41 @@ __describe_conda_package_available(){
     _describe -t available_packages 'available packages' available_packages
 }
 
-__conda_existing_config_keys(){
-    local -a config_keys
-    config_keys=($(conda config --json --get |
+__conda_config_parameters(){
+    local parameter_type="$1"
+    local -a config_parameters
+    config_parameters=($(conda config --describe --json |
         python -c "
 import json, sys
-keys = json.load(sys.stdin)['get'].keys()
+parameter_type = '$parameter_type'
 try:
-    for k in keys:
-        print(k)
-except KeyboardInterrupt:
+    for parameter in json.load(sys.stdin):
+        if not parameter_type or parameter.get('parameter_type') == parameter_type:
+            print(parameter['name'])
+except (json.JSONDecodeError, KeyError, KeyboardInterrupt):
     pass
         "))
-    print -l $config_keys
+    print -l $config_parameters
 }
 
-__conda_describe_existing_config_keys(){
-    local -a config_keys
-    config_keys=($( __conda_existing_config_keys ))
-    if [ "${#config_keys}" == 0 ] ; then
-        _message "no keys found!"
+__conda_describe_config_parameters(){
+    local parameter_type="$1"
+    local tag="$2"
+    local -a config_parameters
+    config_parameters=($( __conda_config_parameters "$parameter_type" ))
+    if [ "${#config_parameters}" == 0 ] ; then
+        _message "no configuration parameters found!"
     else
-        _describe -t config_keys 'existing configuration keys' config_keys
+        _describe -t "$tag" 'conda configuration parameters' config_parameters
     fi
 }
 
-__conda_describe_existing_list_config_keys(){
-    local -a config_keys existing_list_config_keys
-    config_keys=($( __conda_existing_config_keys ))
-    existing_list_config_keys=()
-    for k in $config_keys; do
-        if (( ${__conda_list_config_keys[(I)$k]} )) ; then
-            existing_list_config_keys+=$k
-        fi
-    done
-    if [ "${#existing_list_config_keys}" == 0 ] ; then
-        _message "no keys found!"
-    else
-        _describe -t existing_list_config_keys 'existing list configuration keys' existing_list_config_keys
-    fi
+__conda_describe_config_keys(){
+    __conda_describe_config_parameters '' config_keys
+}
+
+__conda_describe_sequence_config_keys(){
+    __conda_describe_config_parameters sequence sequence_config_keys
 }
 
 __conda_existing_config_values(){
@@ -335,7 +341,7 @@ try:
     values = json.load(sys.stdin)['get']['$search_term']
     for v in values:
         print(v)
-except (KeyError, VlaueError, KeyboardInterrupt):
+except (KeyError, ValueError, KeyboardInterrupt):
     pass
         "))
     print -l $config_values
@@ -352,55 +358,11 @@ __conda_describe_existing_config_values(){
     fi
 }
 
-__conda_describe_boolean_config_values(){
-    local -a config_values
-    config_values=(True False)
-    _describe -t config_values 'boolean configuration values' config_values
-}
-
 __conda_channels(){
     local -a channels
     channels=($( __conda_existing_config_values "channels" ))
     channels+=(system)
     _describe -t channels 'conda channels' channels
-}
-
-local -a __conda_boolean_config_keys __conda_list_config_keys __conda_config_keys
-
-__conda_boolean_config_keys=(
-    'add_binstar_token'
-    'always_yes'
-    'allow_softlinks'
-    'changeps1'
-    'use_pip'
-    'offline'
-    'binstar_upload'
-    'binstar_personal'
-    'show_channel_urls'
-    'allow_other_channels'
-    'ssl_verify'
-    )
-
-__conda_list_config_keys=(
-    'channels'
-    'disallow'
-    'create_default_packages'
-    'track_features'
-    'envs_dirs'
-    )
-
-__conda_config_keys=($__conda_boolean_config_keys $__conda_list_config_keys)
-
-__conda_describe_boolean_config_keys(){
-    _describe -t __conda_boolean_config_keys 'boolean keys' __conda_boolean_config_keys
-}
-
-__conda_describe_list_config_keys(){
-    _describe -t __conda_list_config_keys 'list keys' __conda_list_config_keys
-}
-
-__conda_describe_config_keys(){
-    _describe -t __conda_config_keys 'conda configuration keys' __conda_config_keys
 }
 
 #__conda_package_specs=('<'  '>' '<=' '>=' '==' '!=')
@@ -413,7 +375,7 @@ __conda_describe_package_specs(){
 __conda_describe_package_version(){
     local -a current_package versions
     current_package="$1"
-    versions=($( conda search --json --use-index-cache $current_package | python -c "
+    versions=($( conda search --json $current_package | python -c "
 import json,sys
 try:
     versions = set((e['version'] for e in json.load(sys.stdin)['$current_package']))
@@ -426,38 +388,43 @@ except (KeyError, KeyboardInterrupt):
 }
 
 __conda_commands(){
-    local -a package maint environment help config special tmp
+    local -a package maint environment config special tmp
     package=(
-        search:'Search for packages and display their information.'
+        search:'Search for packages and display associated information using the MatchSpec format.'
         install:'Install a list of packages into a specified conda environment.'
     )
     maint=(
-        update:'Update conda packages.'
+        update:'Update conda packages to the latest compatible version.'
+        upgrade:'Alias for conda update'
         clean:'Remove unused packages and caches.'
+        notices:'Retrieve latest channel notifications.'
     )
     environment=(
         info:'Display information about current conda install.'
         create:'Create a new conda environment from a list of specified packages.'
-        list:'List linked packages in a conda environment.'
+        list:'List installed packages in a conda environment.'
         remove:'Remove a list of packages from a specified conda environment.'
         uninstall:'Alias for conda remove'
-        activate:'Activate an environment; alias for source activate'
-        deactivate:'Deactivate an environment; alias for source deactivate'
-    )
-    help=(
-        help:'Displays a list of available conda commands and their help strings.'
+        compare:'Compare packages between conda environments.'
+        doctor:'Display a health report for your environment.'
+        check:'Display a health report for your environment (alias for doctor).'
+        export:'Export a conda environment to a file.'
+        rename:'Rename an existing environment.'
+        activate:'Activate a conda environment.'
+        deactivate:'Deactivate the current active conda environment.'
     )
     config=(
         config:'Modify configuration values in .condarc.'
+        plugins:'Manage conda plugins.'
     )
     special=(
-        run:'Launches an application installed with Conda.'
-        init:'Initialize conda into a regular environment. (EXPERIMENTAL)'
-        package:'Low-level conda package utility. (EXPERIMENTAL)'
-        bundle:'Create or extract a "bundle package" (EXPERIMENTAL)'
+        run:'Run an executable in a conda environment.'
+        init:'Initialize conda for shell interaction.'
+        package:'Create low-level conda packages. (EXPERIMENTAL)'
+        commands:'List all available conda subcommands (including those from plugins). Generally only used by tab-completion.'
     )
     external=(
-        env:'Manage environments.'
+        env:'Create and manage conda environments.'
         build:'tool for building conda packages'
         )
 
@@ -468,12 +435,11 @@ __conda_commands(){
         _describe -t package_commands "package commands" package
         _describe -t maint_commands "maint commands" maint
         _describe -t environment_commands "environment commands" environment
-        _describe -t help_commands "help commands"  help
         _describe -t config_commands "config commands"  config
         _describe -t special_commands "special commands"  special
         _describe -t external_commands "external commands"  external
     else
-        _describe "conda commands" package -- maint -- environment -- help -- config -- special -- external
+        _describe "conda commands" package -- maint -- environment -- config -- special -- external
     fi
 }
 
@@ -483,45 +449,106 @@ __conda_caching_policy() {
   (( $#oldp ))
 }
 
-local -a opts help_opts json_opts env_opts channel_opts install_opts
+local -a opts help_opts json_opts output_opts env_opts channel_opts network_opts solver_opts link_opts export_opts update_mode_opts install_opts
 
 opts=(
-    '(-h --help)'{-h,--help}'[show this help message and exit]'
-    '(-V --version)'{-V,--version}'[show program''s version number and exit]'
+    '(-h --help)'{-h,--help}'[Show this help message and exit]'
+    '(-v --verbose)'{-v,--verbose}'[Can be used multiple times. Once for detailed output, twice for INFO logging, thrice for DEBUG logging, four times for TRACE logging.]'
+    '--no-plugins[Disable all plugins that are not built into conda]'
+    '--disable-plugins[Disable the listed plugins]:plugins:'
+    '--enable-plugins[Keep the listed plugins enabled]:plugins:'
+    '(-V --version)'{-V,--version}'[Show the conda version number and exit]'
 )
 
 help_opts=(
-    '(-h --help)'{-h,--help}'[show this help message and exit]' \
+    '(-h --help)'{-h,--help}'[Show this help message and exit]' \
     )
 
 json_opts=(
-    '--json[report all output as json.]' \
+    '--json[Report all output as json. Suitable for using conda programmatically.]' \
+    )
+
+output_opts=(
+    '--console[Select the backend to use for normal output rendering.]:backend:(classic json)' \
+    '(-v --verbose)'{-v,--verbose}'[Can be used multiple times. Once for detailed output, twice for INFO logging, thrice for DEBUG logging, four times for TRACE logging.]' \
+    '(-q --quiet)'{-q,--quiet}'[Do not display progress bar.]' \
     )
 
 env_opts=(
-    '(-n --name -p --prefix)'{-n,--name}'[name of environment]:environment:__conda_envs' \
-    '(-n --name -p --prefix)'{-p,--prefix}'[full path to environment prefix]:prefix:_directories' \
+    '(-n --name -p --prefix)'{-n,--name}'[Name of environment.]:environment:__conda_envs' \
+    '(-n --name -p --prefix)'{-p,--prefix}'[Full path to environment location (i.e. prefix).]:prefix:_directories' \
+    )
+
+network_opts=(
+    '(-C --use-index-cache)'{-C,--use-index-cache}'[Use cache of channel index files, even if it has expired.]' \
+    '(-k --insecure)'{-k,--insecure}'[Allow conda to perform "insecure" SSL connections and transfers.]' \
+    '--offline[Offline mode. Don''t connect to the Internet.]' \
     )
 
 channel_opts=(
-    '(-c --channel)'{-c,--channel}'[additional channel to search for packages]:channel:__conda_channels'\
-    '--override-channels [do not search default or .condarc channels]' \
-    '--use-index-cache[use cache of channel index files]' \
-    '--use-local[use locally built packages]' \
+    '(-c --channel)'{-c,--channel}'[Additional channel to search for packages.]:channel:__conda_channels' \
+    '--use-local[Use locally built packages. Identical to ''-c local''.]' \
+    '(-O --override-channels)'{-O,--override-channels}'[Do not search default or .condarc channels. Requires --channel.]' \
+    '--repodata-fn[Specify file name of repodata on the remote server.]:repodata file:' \
+    '--experimental[Deprecated: jlap and lock no longer supported.]:experiment:(jlap lock)' \
+    '--no-lock[Disable locking when reading, updating index (repodata.json) cache.]' \
+    '(--repodata-use-zst --no-repodata-use-zst)'{--repodata-use-zst,--no-repodata-use-zst}'[Check for/do not check for repodata.json.zst. Enabled by default.]' \
+    '(--repodata-use-shards --no-repodata-use-shards)'{--repodata-use-shards,--no-repodata-use-shards}'[Use sharded repodata if available. Enabled by default.]' \
+    $network_opts
+    )
+
+solver_opts=(
+    '(--strict-channel-priority --no-channel-priority)--strict-channel-priority[Packages in lower priority channels are not considered.]' \
+    '(--strict-channel-priority --no-channel-priority)--no-channel-priority[Package version takes precedence over channel priority.]' \
+    '(--no-deps --only-deps)--no-deps[Do not install, update, remove, or change dependencies.]' \
+    '(--no-deps --only-deps)--only-deps[Only install dependencies.]' \
+    '--no-pin[Ignore pinned file.]' \
+    '--exclude-newer[Exclude packages published more recently than the given duration or date.]:duration or date:' \
+    '--solver[Choose which solver backend to use.]:solver:(classic libmamba pycosat rattler)' \
+    )
+
+link_opts=(
+    '--copy[Install all packages using copies instead of hard- or soft-linking.]' \
+    '--no-shortcuts[Don''t install start menu shortcuts]' \
+    '--shortcuts-only[Install shortcuts only for this package name.]:package:' \
+    '--clobber[Allow clobbering of overlapping file paths within packages.]' \
+    )
+
+export_opts=(
+    $env_opts
+    $json_opts
+    $output_opts
+    '(-c --channel)'{-c,--channel}'[Additional channel to include in the export.]:channel:__conda_channels' \
+    '(-O --override-channels)'{-O,--override-channels}'[Do not include .condarc channels.]' \
+    '(--platform --subdir)'{--platform,--subdir}'[Target platform for export.]:platform:' \
+    '--override-platforms[Override the platforms specified in the condarc.]' \
+    '(-f --file)'{-f,--file}'[File name or path for the exported environment.]:file:_path_files' \
+    '--format[Override the output format.]:format:(conda-lock-v1 conda-lock explicit rattler-lock-v6 pixi pixi-lock-v6 environment-json json environment-yaml yaml yml env.yml requirements reqs txt)' \
+    '--no-builds[Remove build specification from dependencies.]' \
+    '--ignore-channels[Do not include channel names with package names.]' \
+    '--from-history[Build environment spec from explicit specs in history.]' \
+    )
+
+update_mode_opts=(
+    '--force-reinstall[Ensure user-requested packages are uninstalled and reinstalled.]' \
+    '(--freeze-installed --no-update-deps --update-deps -S --satisfied-skip-solve --update-all --all --update-specs)'{--freeze-installed,--no-update-deps}'[Do not update or change already-installed dependencies.]' \
+    '(--freeze-installed --no-update-deps --update-deps -S --satisfied-skip-solve --update-all --all --update-specs)--update-deps[Update dependencies that have available updates.]' \
+    '(--freeze-installed --no-update-deps --update-deps -S --satisfied-skip-solve --update-all --all --update-specs)'{-S,--satisfied-skip-solve}'[Exit early if the requested specifications are satisfied.]' \
+    '(--freeze-installed --no-update-deps --update-deps -S --satisfied-skip-solve --update-all --all --update-specs)'{--update-all,--all}'[Update all installed packages in the environment.]' \
+    '(--freeze-installed --no-update-deps --update-deps -S --satisfied-skip-solve --update-all --all --update-specs)--update-specs[Update based on provided specifications.]' \
     )
 
 install_opts=(
-    '(-y --yes)'{-y,--yes}'[do not ask for confirmation]' \
-    '--dry-run[only display what would have been done]' \
-    '(-f --force)'{-f,--force}'[force install]' \
-    '--file[read package versions from file]:file:_path_files' \
-    '--no-deps[do not install dependencies]' \
-    '(-m --mkdir)'{-m,--mkdir}'[create prefix directory if necessary]' \
-    '--offline[offline mode, don''t connect to internet]' \
-    '--no-pin[ignore pinned file]' \
-    '(-q --quiet)'{-q,--quiet}'[do not display progress bar]'\
-    '--copy[Install all packages using copies instead of hard- or soft-linking]' \
-    '--alt-hint[Use an alternate algorithm to generate an unsatisfiable hint]' \
+    $solver_opts
+    $link_opts
+    $output_opts
+    '(-f --file)'{-f,--file}'[Read environment or package specs from a file.]:file:_path_files' \
+    '(--environment-specifier --env-spec)'{--environment-specifier,--env-spec}'[Deprecated alias for --format.]:format:(cep-24 environment-yaml env.yml conda-lock-v1 conda-lock environment.yml explicit rattler-lock-v6 pixi pixi-lock-v6 requirements.txt requirements reqs)' \
+    '--format[Override auto-detection of the input file format.]:format:(cep-24 environment-yaml env.yml conda-lock-v1 conda-lock environment.yml explicit rattler-lock-v6 pixi pixi-lock-v6 requirements.txt requirements reqs)' \
+    '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+    '(-y --yes)'{-y,--yes}'[Sets any confirmation values to yes automatically.]' \
+    '--download-only[Solve an environment and populate package caches without linking packages.]' \
+    '--show-channel-urls[Show channel urls.]' \
     )
 
 _arguments -C $opts \
@@ -553,40 +580,45 @@ case $state in
     case ${line[1]} in
     (info)
         _arguments -C $help_opts \
-                      '--json[report all output as json.]' \
-                      '(-a --all)'{-a,--all}'[show all information, (environments, license, and system information]' \
-                      '(-e --envs)'{-e,--envs}'[list all known conda environments]' \
-                      '(-l --license)'{-l,--license}'[display information about local conda licenses list]' \
-                      '(-s --system)'{-s,--system}'[list environment variables]' \
-                      '--root[display root environment path]' \
-        ;;
-    (help)
-        _arguments -C $help_opts \
-                      '*:commands:__conda_commands' \
+                      $json_opts \
+                      $output_opts \
+                      '(-a --all)'{-a,--all}'[Show all information.]' \
+                      '--base[Display base environment path.]' \
+                      '(-e --envs)'{-e,--envs}'[List all known conda environments.]' \
+                      '(-s --system)'{-s,--system}'[List environment variables.]' \
+                      '--size[Show conda-managed disk usage for each environment.]' \
+                      '--unsafe-channels[Display list of channels with tokens exposed.]' \
         ;;
     (list)
         _arguments -C $help_opts \
                       $env_opts \
                       $json_opts \
-                      '(-c --canonical)'{-c,--canonical}'[output canonical names of packages only]' \
-                      '(-e --export)'{-e,--export}'[output requirement string only]' \
-                      '(-r --revisions)'{-r,--revision}'[list the revision history and exit]' \
-                      '--no-pip[Do not include pip-only installed packages]' \
-                      '*:regex:' \
+                      $output_opts \
+                      '--show-channel-urls[Show channel urls.]' \
+                      '--fields[Comma-separated list of fields to print.]:fields:' \
+                      '--reverse[List installed packages in reverse order.]' \
+                      '(-c --canonical)'{-c,--canonical}'[Output canonical names of packages only.]' \
+                      '(-f --full-name)'{-f,--full-name}'[Only search for full names.]' \
+                      '--explicit[List explicitly all installed conda packages with URL.]' \
+                      '--md5[Add MD5 hashsum when using --explicit.]' \
+                      '--sha256[Add SHA256 hashsum when using --explicit.]' \
+                      '(-e --export)'{-e,--export}'[Output explicit, machine-readable requirement strings.]' \
+                      '(-r --revisions)'{-r,--revisions}'[List the revision history.]' \
+                      '--size[Show package and environment sizes.]' \
+                      '--no-pip[Do not include pip-only installed packages.]' \
+                      '--auth[Leave authentication details in package URLs.]' \
+                      ':regex:' \
         ;;
     (search)
         _arguments -C $help_opts \
-                      $env_opts \
                       $json_opts \
+                      $output_opts \
                       $channel_opts \
-                      '(-c --canonical)'{-c,--canonical}'[output canonical names of packages only]' \
-                      '--unknown[use index metadata from the local package cache]' \
-                      '(-o --outdated)'{-o,--outdated}'[only display installed but outdated packages]' \
-                      '(-v --verbose)'{-v,--verbose}'[Show available packages as blocks of data]' \
-                      '--platform[Search the given platform.]' \
-                      '--spec[Treat regex argument as a package specification]' \
-                      '(-i --info)'{-v,--verbose}'[Provide detailed information about each package.]' \
-                      '*:regex:' \
+                      '--envs[Search all of the current user environments.]' \
+                      '(-i --info)'{-i,--info}'[Provide detailed information about each package.]' \
+                      '(--subdir --platform)'{--subdir,--platform}'[Specify which platform to search.]:platform:' \
+                      '--skip-flexible-search[Do not perform flexible search if initial search fails.]' \
+                      '*:query:' \
         ;;
     (create)
         _arguments -C $help_opts \
@@ -594,21 +626,25 @@ case $state in
                       $install_opts \
                       $json_opts \
                       $channel_opts \
-                      '--unknown[use index metadata from the local package cache]' \
-                      '--clone[path to (or name of) existing local environment]' \
-                      '--no-default-packages[ignore create_default_packages in condarc file]' \
+                      '--clone[Create a new environment as a copy of an existing local environment.]:environment:__conda_envs' \
+                      '--no-default-packages[Ignore create_default_packages in the .condarc file.]' \
+                      '(--subdir --platform)'{--subdir,--platform}'[Use packages built for this platform.]:platform:' \
+                      '--dev[Set PYTHONPATH to the conda source root instead.]' \
                       '*:packages:__magic' \
         ;;
     (install)
         _arguments -C $help_opts \
                     $env_opts \
                     $install_opts \
+                    $update_mode_opts \
                     $json_opts \
                     $channel_opts \
-                    '--revision[revert to the specified revision]:revision' \
+                    '--revision[Revert to the specified revision.]:revision:' \
+                    '--override-frozen[Ignore protections if the environment is frozen.]' \
+                    '--dev[Set PYTHONPATH to the conda source root instead.]' \
                     '*:packages:__magic' \
         ;;
-    (update)
+    (update|upgrade)
         local -a environment options specifier
         options=('-n' '--name' '-p' '--prefix')
         for i in $options ; do
@@ -618,11 +654,52 @@ case $state in
         _arguments -C $help_opts \
                       $env_opts \
                       $install_opts \
+                      $update_mode_opts \
                       $json_opts \
                       $channel_opts \
-                      '--unknown[use index metadata from the local package cache]' \
-                      '--all[Update all installed packages in the environment]' \
+                      '--override-frozen[Ignore protections if the environment is frozen.]' \
                       '*:packages:{__conda_packages_installed $specifier $environment}' \
+        ;;
+    (compare)
+        _arguments -C $help_opts \
+                      $env_opts \
+                      $json_opts \
+                      $output_opts \
+                      ':environment file:_path_files'
+        ;;
+    (doctor|check)
+        _arguments -C $help_opts \
+                      $env_opts \
+                      $json_opts \
+                      $output_opts \
+                      '--override-frozen[Ignore protections if the environment is frozen.]' \
+                      '--list[List all available health checks and their fix capabilities.]' \
+                      '(--fix --heal)'{--fix,--heal}'[Fix issues found by health checks.]' \
+                      '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+                      '(-y --yes)'{-y,--yes}'[Sets any confirmation values to yes automatically.]' \
+                      '*:health check name:' \
+        ;;
+    (export)
+        _arguments -C $help_opts \
+                      $export_opts
+        ;;
+    (notices)
+        _arguments -C $help_opts \
+                      $json_opts \
+                      $output_opts \
+                      $channel_opts
+        ;;
+    (rename)
+        _arguments -C $help_opts \
+                      $env_opts \
+                      $json_opts \
+                      $output_opts \
+                      '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+                      '(-y --yes)'{-y,--yes}'[Sets any confirmation values to yes automatically.]' \
+                      ':destination environment name:'
+        ;;
+    (commands)
+        _arguments -C $help_opts
         ;;
     (remove|uninstall)
         local -a environment options specifier
@@ -634,74 +711,130 @@ case $state in
         _arguments -C $help_opts \
                       $env_opts \
                       $json_opts \
+                      $output_opts \
                       $channel_opts \
-                      '(-y --yes)'{-y,--yes}'[do not ask for confirmation]' \
-                      '--dry-run[only display what would have been done]' \
-                      '(-a --all)'{-a,--all}'[remove all packages, i.e. the entire environment]' \
-                      '--features[remove features (instead of packages)]' \
-                      '--no-pin[ignore pinned file]' \
-                      '(-q --quiet)'{-q,--quiet}'[do not display progress bar]'\
-                      '--offline[offline mode, don''t connect to internet]' \
+                      '--override-frozen[Ignore protections if the environment is frozen.]' \
+                      '--all[Remove all packages, i.e., the entire environment.]' \
+                      '--keep-env[Delete all packages but keep the environment.]' \
+                      '--features[Remove features instead of packages.]' \
+                      '(--force-remove --force)'{--force-remove,--force}'[Forces removal without removing dependent packages.]' \
+                      '--no-pin[Ignore pinned packages that apply to the current operation.]' \
+                      '--solver[Choose which solver backend to use.]:solver:(classic libmamba pycosat rattler)' \
+                      '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+                      '(-y --yes)'{-y,--yes}'[Sets any confirmation values to yes automatically.]' \
+                      '--dev[Set PYTHONPATH to the conda source root instead.]' \
                       '*:packages:{__conda_packages_installed $specifier $environment}' \
         ;;
     (config)
-        # this allows completing multiple keys when --get is given
-        local -a last_item get_opts
-        last_item=$line[$CURRENT-1]
-        if (( ${line[(I)--get]} ))  && (( ${__conda_config_keys[(I)$last_item]} )) ; then
-            get_opts=('*:keys:__conda_describe_existing_config_keys')
-        else
-            get_opts=''
-        fi
+        local -a config_location_opts config_reader_opts config_modifier_opts
+        config_location_opts=(
+            '(--system --env --file -n --name -p --prefix)--system[Write to the system .condarc file.]' \
+            '(--system --env --file -n --name -p --prefix)--env[Write to the active conda environment .condarc file.]' \
+            '(--system --env --file -n --name -p --prefix)--file[Write to the given file.]:file:_path_files' \
+            '(--system --env --file -n --name -p --prefix)'{-n,--name}'[Name of environment.]:environment:__conda_envs' \
+            '(--system --env --file -n --name -p --prefix)'{-p,--prefix}'[Full path to environment location (i.e. prefix).]:prefix:_directories' \
+        )
+        config_reader_opts=(
+            '(--show --show-sources --validate --describe --write-default)--show[Display configuration values.]:key:__conda_describe_config_keys' \
+            '(--show --show-sources --validate --describe --write-default)--show-sources[Display all identified configuration sources.]' \
+            '(--show --show-sources --validate --describe --write-default)--validate[Validate all configuration sources.]' \
+            '(--show --show-sources --validate --describe --write-default)--describe[Describe given configuration parameters.]:key:__conda_describe_config_keys' \
+            '(--show --show-sources --validate --describe --write-default)--write-default[Write the default configuration to a file.]' \
+        )
+        config_modifier_opts=(
+            '(--get --append --prepend --add --set --remove --clear --remove-key --stdin)--get[Get a configuration value.]:key:__conda_describe_config_keys' \
+            '(--get --append --prepend --add --set --remove --clear --remove-key --stdin)--append[Add one configuration value to the end of a list key.]:key:__conda_describe_sequence_config_keys:value:' \
+            '(--get --append --prepend --add --set --remove --clear --remove-key --stdin)'{--prepend,--add}'[Add one configuration value to the beginning of a list key.]:key:__conda_describe_sequence_config_keys:value:' \
+            '(--get --append --prepend --add --set --remove --clear --remove-key --stdin)--set[Set a configuration value.]:key:__conda_describe_config_keys:value:' \
+            '(--get --append --prepend --add --set --remove --clear --remove-key --stdin)--remove[Remove a configuration value from a list key.]:key:__conda_describe_sequence_config_keys:value:' \
+            '(--get --append --prepend --add --set --remove --clear --remove-key --stdin)--clear[Clear all values from a list key.]:key:__conda_describe_sequence_config_keys' \
+            '(--get --append --prepend --add --set --remove --clear --remove-key --stdin)--remove-key[Remove a configuration key and all its values.]:key:__conda_describe_config_keys' \
+            '(--get --append --prepend --add --set --remove --clear --remove-key --stdin)--stdin[Apply configuration information from YAML on stdin.]' \
+        )
         _arguments -C $help_opts \
                       $json_opts \
-                      '--system[write to the system .condarc file]' \
-                      '--file[write to the given file.]:file:_path_files' \
-                      '(      --add --set --remove --remove-key)--get[get the configuration value]:key:__conda_describe_existing_config_keys' \
-                      '(--get       --set --remove --remove-key)--add[add one configuration value to a list key]:list key:__conda_describe_list_config_keys:value:' \
-                      '(--get --add       --remove --remove-key)--set[set a boolean key]:boolean key:__conda_describe_boolean_config_keys:value:__conda_describe_boolean_config_values' \
-                      '(--get --add --set          --remove-key)--remove[remove a configuration value from a list key]:list key:__conda_describe_existing_list_config_keys:value:{__conda_describe_existing_config_values '$last_item'}' \
-                      '(--get --add --set --remove             )--remove-key[remove a configuration key (and all its values)]:key:__conda_describe_existing_config_keys' \
-                      '(-f --force)'{-f,--force}'[write to the config file using the yaml parser]' \
-                      $get_opts
+                      $output_opts \
+                      $config_location_opts \
+                      $config_reader_opts \
+                      $config_modifier_opts
         ;;
     (init)
         _arguments -C $help_opts \
+                      $json_opts \
+                      $output_opts \
+                      '--all[Initialize all currently available shells.]' \
+                      '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+                      '(--condabin --user --no-user --system --reverse)--condabin[Add the condabin directory to PATH only.]' \
+                      '(--condabin --user --no-user --system --reverse)--user[Initialize conda for the current user.]' \
+                      '(--condabin --user --no-user --system --reverse)--no-user[Do not initialize conda for the current user.]' \
+                      '(--condabin --user --no-user --system --reverse)--system[Initialize conda for all users on the system.]' \
+                      '(--condabin --user --no-user --system --reverse)--reverse[Undo effects of last conda init.]' \
+                      '*:shell:(bash fish powershell tcsh xonsh zsh)' \
         ;;
     (clean)
         _arguments -C $help_opts \
                       $json_opts \
-                      '(-y --yes)'{-y,--yes}'[do not ask for confirmation]' \
-                      '--dry-run[only display what would have been done]' \
-                      '(-i --index-cache)'{-i,--index-cache}'[remove index cache]' \
-                      '(-l --lock)'{-l,--lock}'[remove all conda lock files]' \
-                      '(-t --tarballs)'{-t,--tarballs}'[remove cached package tarballs]' \
-                      '(-p --packages)'{-p,--packages}'[remove unused cached packages]' \
-                      '(-s --source-cache)'{-s,--source-cache}'[remove files from the source cache of conda build]' \
+                      $output_opts \
+                      '(-a --all)'{-a,--all}'[Remove index cache, unused cache packages, tarballs, tempfiles, and logfiles.]' \
+                      '(-i --index-cache)'{-i,--index-cache}'[Remove index cache.]' \
+                      '(-p --packages)'{-p,--packages}'[Remove unused packages from writable package caches.]' \
+                      '(-t --tarballs)'{-t,--tarballs}'[Remove cached package tarballs.]' \
+                      '(-f --force-pkgs-dirs)'{-f,--force-pkgs-dirs}'[Remove all writable package caches.]' \
+                      '(-c --tempfiles)'{-c,--tempfiles}'[Remove temporary files.]:paths:_directories' \
+                      '(-l --logfiles)'{-l,--logfiles}'[Remove log files.]' \
+                      '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+                      '(-y --yes)'{-y,--yes}'[Sets any confirmation values to yes automatically.]' \
         ;;
     (package)
         _arguments -C $help_opts \
                       $env_opts \
-                      '(-w --which)'{-w,--which}'[given some path print which conda package the file came from]:path:_path_files' \
-                      '(-L --ls-files)'{-L,--ls-files}'[list all files belonging to specified package]' \
-                      '(-r --reset)'{-r,--reset}'[remove all untracked files and exit]' \
-                      '(-u --untracked)'{-u,--untracked}'[display all untracked files and exit]' \
-                      '--pkg-name[package name of the created package]:pkg_name:' \
-                      '--pkg-version[package version of the created package]:pkg_version:' \
-                      '--pkg-build[package build number of the created package]:pkg_build:' \
+                      '(-w --which)'{-w,--which}'[Print which conda package a file came from.]:paths:_path_files' \
+                      '(-r --reset)'{-r,--reset}'[Remove all untracked files and exit.]' \
+                      '(-u --untracked)'{-u,--untracked}'[Display all untracked files and exit.]' \
+                      '--pkg-name[Designate package name of the package being created.]:package name:' \
+                      '--pkg-version[Designate package version of the package being created.]:package version:' \
+                      '--pkg-build[Designate package build number of the package being created.]:package build:' \
         ;;
-    (bundle)
+    (plugins)
+        _arguments -C $help_opts \
+                      ': :->command' \
+                      '*:: :->subcmd'
+        case $state in
+        (command)
+            local -a plugin_commands
+            plugin_commands=(
+                info:'Show detailed information about an installed conda plugin.'
+                list:'List installed conda plugins.'
+                )
+                _describe -t plugin_commands "plugin commands" plugin_commands
+            ;;
+        (subcmd)
+            case ${line[1]} in
+                (info)
+                    _arguments -C $help_opts \
+                                  $json_opts \
+                                  $output_opts \
+                                  ':plugin name:'
+                    ;;
+                (list)
+                    _arguments -C $help_opts \
+                                  $json_opts \
+                                  $output_opts
+                    ;;
+            esac
+            ;;
+        esac
+        ;;
+    (run)
         _arguments -C $help_opts \
                       $env_opts \
-                      $json_opts \
-                      '(-c --create)'{-c,--create}'[create bundle]' \
-                      '(-x --extract)'{-x,--extract}'[extact bundle located at path]:path:_path_files' \
-                      '--metadump[dump metadata of bundle at path]:path:_path_files' \
-                      '(-q --quiet)'{-q,--quiet}'[do not display progress bar]'\
-                      '--bundle-name[name of bundle]:NAME:' \
-                      '--data-path[path to data to be included in bundle]:path:_path_files' \
-                      '--extra-meta[path to json file with additional meta-data no]:path:_path_files' \
-                      '--no-env[no environment]' \
+                      '(-v --verbose)'{-v,--verbose}'[Can be used multiple times for increasingly detailed output.]' \
+                      '--dev[Set PYTHONPATH to the conda source root instead.]' \
+                      '--debug-wrapper-scripts[Print shell wrapper script debugging information to stderr.]' \
+                      '--cwd[Current working directory for command to run in.]:directory:_directories' \
+                      '(-s --no-capture-output --live-stream)'{-s,--no-capture-output,--live-stream}'[Do not capture stdout/stderr.]' \
+                      ':executable:_command_names' \
+                      '*::arguments:_normal'
         ;;
     (build)
         _arguments -C $help_opts \
@@ -721,54 +854,74 @@ case $state in
                      '*:recipe_path:_path_files' \
         ;;
     (env)
-        _arguments -C $opts \
+        _arguments -C $help_opts \
                       ': :->command' \
                       '*:: :->subcmd'
         case $state in
         (command)
             local -a env
             env=(
-                create:'Create an environment based on an environment file'
-                export:'Export a given environment'
-                list:'List the Conda environments'
-                remove:'Remove an environment'
-                update:'Update the current environment based on environment file'
+                config:'Configure a conda environment.'
+                create:'Create an environment based on an environment definition file.'
+                export:'Export a conda environment to a file.'
+                list:'List all conda environments.'
+                remove:'Remove an environment.'
+                update:'Update the current environment based on environment file.'
                 )
-                _describe -t env_commands "help commands"  env
+                _describe -t env_commands "environment commands" env
             ;;
         (subcmd)
             case ${line[1]} in
+                (config)
+                    _arguments -C $help_opts \
+                                  ':command:(vars)'
+                    ;;
                 (create)
                     _arguments -C $help_opts \
-                                  $json_opts \
                                   $env_opts \
-                                  '(-f --file)'{-f,--file}'[environment definition]:file:_path_files' \
-                                  '(-q --quiet)'{-q,--quiet}'[]' \
+                                  $network_opts \
+                                  $json_opts \
+                                  $output_opts \
+                                  '(-f --file)'{-f,--file}'[Environment definition file.]:file:_path_files' \
+                                  '(--environment-specifier --env-spec)'{--environment-specifier,--env-spec}'[Deprecated alias for --format.]:format:(cep-24 environment-yaml env.yml conda-lock-v1 conda-lock environment.yml explicit rattler-lock-v6 pixi pixi-lock-v6 requirements.txt requirements reqs)' \
+                                  '--format[Override auto-detection of the input file format.]:format:(cep-24 environment-yaml env.yml conda-lock-v1 conda-lock environment.yml explicit rattler-lock-v6 pixi pixi-lock-v6 requirements.txt requirements reqs)' \
+                                  '--no-default-packages[Ignore create_default_packages in the .condarc file.]' \
+                                  '--solver[Choose which solver backend to use.]:solver:(classic libmamba pycosat rattler)' \
+                                  '(--subdir --platform)'{--subdir,--platform}'[Use packages built for this platform.]:platform:' \
+                                  '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+                                  '(-y --yes)'{-y,--yes}'[Sets any confirmation values to yes automatically.]' \
                     ;;
                 (export)
                     _arguments -C $help_opts \
-                                  $env_opts \
-                                  '(-f --file)'{-f,--file}'[]:file:_path_files' \
+                                  $export_opts
                     ;;
                 (list)
                     _arguments -C $help_opts \
                                   $json_opts \
-                                  $env_opts
+                                  $output_opts \
+                                  '--size[Show conda-managed disk usage for each environment.]'
                     ;;
                 (remove)
                     _arguments -C $help_opts \
-                                  $json_opts \
                                   $env_opts \
-                                  '(-q --quiet)'{-q,--quiet}'[do not display progress bar]'\
-                                  '(-y --yes)'{-y,--yes}'[do not ask for confirmation]' \
-                                  '--dry-run[only display what would have been done]' \
+                                  $json_opts \
+                                  $output_opts \
+                                  '--override-frozen[Ignore protections if the environment is frozen.]' \
+                                  '--solver[Choose which solver backend to use.]:solver:(classic libmamba pycosat rattler)' \
+                                  '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+                                  '(-y --yes)'{-y,--yes}'[Sets any confirmation values to yes automatically.]' \
                     ;;
                 (update)
                     _arguments -C $help_opts \
-                                  $json_opts \
                                   $env_opts \
-                                  '(-f --file)'{-f,--file}'[environment definition]:file:_path_files' \
-                                  '(-q --quiet)'{-q,--quiet}'[]' \
+                                  $json_opts \
+                                  $output_opts \
+                                  '(--environment-specifier --env-spec)'{--environment-specifier,--env-spec}'[Deprecated alias for --format.]:format:(cep-24 environment-yaml env.yml conda-lock-v1 conda-lock environment.yml explicit rattler-lock-v6 pixi pixi-lock-v6 requirements.txt requirements reqs)' \
+                                  '--format[Override auto-detection of the input file format.]:format:(cep-24 environment-yaml env.yml conda-lock-v1 conda-lock environment.yml explicit rattler-lock-v6 pixi pixi-lock-v6 requirements.txt requirements reqs)' \
+                                  '--override-frozen[Ignore protections if the environment is frozen.]' \
+                                  '(-f --file)'{-f,--file}'[Environment definition file.]:file:_path_files' \
+                                  '--prune[Remove installed packages not defined in the environment file.]' \
+                                  '--solver[Choose which solver backend to use.]:solver:(classic libmamba pycosat rattler)' \
                     ;;
             esac
             ;;
