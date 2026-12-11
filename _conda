@@ -440,7 +440,7 @@ __conda_caching_policy() {
   (( $#oldp ))
 }
 
-local -a opts help_opts json_opts output_opts env_opts channel_opts network_opts solver_opts link_opts update_mode_opts install_opts
+local -a opts help_opts json_opts output_opts env_opts channel_opts network_opts solver_opts link_opts export_opts update_mode_opts install_opts
 
 opts=(
     '(-h --help)'{-h,--help}'[Show this help message and exit]'
@@ -503,6 +503,21 @@ link_opts=(
     '--no-shortcuts[Don''t install start menu shortcuts]' \
     '--shortcuts-only[Install shortcuts only for this package name.]:package:' \
     '--clobber[Allow clobbering of overlapping file paths within packages.]' \
+    )
+
+export_opts=(
+    $env_opts
+    $json_opts
+    $output_opts
+    '(-c --channel)'{-c,--channel}'[Additional channel to include in the export.]:channel:__conda_channels' \
+    '(-O --override-channels)'{-O,--override-channels}'[Do not include .condarc channels.]' \
+    '(--platform --subdir)'{--platform,--subdir}'[Target platform for export.]:platform:' \
+    '--override-platforms[Override the platforms specified in the condarc.]' \
+    '(-f --file)'{-f,--file}'[File name or path for the exported environment.]:file:_path_files' \
+    '--format[Override the output format.]:format:(conda-lock-v1 conda-lock explicit rattler-lock-v6 pixi pixi-lock-v6 environment-json json environment-yaml yaml yml env.yml requirements reqs txt)' \
+    '--no-builds[Remove build specification from dependencies.]' \
+    '--ignore-channels[Do not include channel names with package names.]' \
+    '--from-history[Build environment spec from explicit specs in history.]' \
     )
 
 update_mode_opts=(
@@ -620,7 +635,7 @@ case $state in
                     '--dev[Set PYTHONPATH to the conda source root instead.]' \
                     '*:packages:__magic' \
         ;;
-    (update)
+    (update|upgrade)
         local -a environment options specifier
         options=('-n' '--name' '-p' '--prefix')
         for i in $options ; do
@@ -635,6 +650,47 @@ case $state in
                       $channel_opts \
                       '--override-frozen[Ignore protections if the environment is frozen.]' \
                       '*:packages:{__conda_packages_installed $specifier $environment}' \
+        ;;
+    (compare)
+        _arguments -C $help_opts \
+                      $env_opts \
+                      $json_opts \
+                      $output_opts \
+                      ':environment file:_path_files'
+        ;;
+    (doctor|check)
+        _arguments -C $help_opts \
+                      $env_opts \
+                      $json_opts \
+                      $output_opts \
+                      '--override-frozen[Ignore protections if the environment is frozen.]' \
+                      '--list[List all available health checks and their fix capabilities.]' \
+                      '(--fix --heal)'{--fix,--heal}'[Fix issues found by health checks.]' \
+                      '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+                      '(-y --yes)'{-y,--yes}'[Sets any confirmation values to yes automatically.]' \
+                      '*:health check name:' \
+        ;;
+    (export)
+        _arguments -C $help_opts \
+                      $export_opts
+        ;;
+    (notices)
+        _arguments -C $help_opts \
+                      $json_opts \
+                      $output_opts \
+                      $channel_opts
+        ;;
+    (rename)
+        _arguments -C $help_opts \
+                      $env_opts \
+                      $json_opts \
+                      $output_opts \
+                      '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+                      '(-y --yes)'{-y,--yes}'[Sets any confirmation values to yes automatically.]' \
+                      ':destination environment name:'
+        ;;
+    (commands)
+        _arguments -C $help_opts
         ;;
     (remove|uninstall)
         local -a environment options specifier
@@ -730,6 +786,36 @@ case $state in
                       '--pkg-version[Designate package version of the package being created.]:package version:' \
                       '--pkg-build[Designate package build number of the package being created.]:package build:' \
         ;;
+    (plugins)
+        _arguments -C $help_opts \
+                      ': :->command' \
+                      '*:: :->subcmd'
+        case $state in
+        (command)
+            local -a plugin_commands
+            plugin_commands=(
+                info:'Show detailed information about an installed conda plugin.'
+                list:'List installed conda plugins.'
+                )
+                _describe -t plugin_commands "plugin commands" plugin_commands
+            ;;
+        (subcmd)
+            case ${line[1]} in
+                (info)
+                    _arguments -C $help_opts \
+                                  $json_opts \
+                                  $output_opts \
+                                  ':plugin name:'
+                    ;;
+                (list)
+                    _arguments -C $help_opts \
+                                  $json_opts \
+                                  $output_opts
+                    ;;
+            esac
+            ;;
+        esac
+        ;;
     (run)
         _arguments -C $help_opts \
                       $env_opts \
@@ -798,18 +884,7 @@ case $state in
                     ;;
                 (export)
                     _arguments -C $help_opts \
-                                  $env_opts \
-                                  $json_opts \
-                                  $output_opts \
-                                  '(-c --channel)'{-c,--channel}'[Additional channel to include in the export.]:channel:__conda_channels' \
-                                  '(-O --override-channels)'{-O,--override-channels}'[Do not include .condarc channels.]' \
-                                  '(--platform --subdir)'{--platform,--subdir}'[Target platform for export.]:platform:' \
-                                  '--override-platforms[Override the platforms specified in the condarc.]' \
-                                  '(-f --file)'{-f,--file}'[File name or path for the exported environment.]:file:_path_files' \
-                                  '--format[Override the output format.]:format:(conda-lock-v1 conda-lock explicit rattler-lock-v6 pixi pixi-lock-v6 environment-json json environment-yaml yaml yml env.yml requirements reqs txt)' \
-                                  '--no-builds[Remove build specification from dependencies.]' \
-                                  '--ignore-channels[Do not include channel names with package names.]' \
-                                  '--from-history[Build environment spec from explicit specs in history.]' \
+                                  $export_opts
                     ;;
                 (list)
                     _arguments -C $help_opts \
