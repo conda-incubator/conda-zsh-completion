@@ -94,6 +94,15 @@
 # CHANGELOG
 # ---------
 #
+# * v0.13
+#
+#    * Modernize command and option completion for conda 26.10.0 (esc)
+#    * Add completion for compare, doctor/check, export, notices, plugins,
+#      rename, commands, and upgrade (esc)
+#    * Add conda run completion (esc)
+#    * Complete configuration keys dynamically from conda config (esc)
+#    * Fix available-package completion for Conda JSON errors and stale caches (esc)
+#
 # * v0.12
 #
 #    * fix licence link syntax in README (#71 esc)
