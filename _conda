@@ -730,6 +730,17 @@ case $state in
                       '--pkg-version[Designate package version of the package being created.]:package version:' \
                       '--pkg-build[Designate package build number of the package being created.]:package build:' \
         ;;
+    (run)
+        _arguments -C $help_opts \
+                      $env_opts \
+                      '(-v --verbose)'{-v,--verbose}'[Can be used multiple times for increasingly detailed output.]' \
+                      '--dev[Set PYTHONPATH to the conda source root instead.]' \
+                      '--debug-wrapper-scripts[Print shell wrapper script debugging information to stderr.]' \
+                      '--cwd[Current working directory for command to run in.]:directory:_directories' \
+                      '(-s --no-capture-output --live-stream)'{-s,--no-capture-output,--live-stream}'[Do not capture stdout/stderr.]' \
+                      ':executable:_command_names' \
+                      '*::arguments:_normal'
+        ;;
     (build)
         _arguments -C $help_opts \
                      '(-c --check)'{-c,--check}'[only check (validate) the recipe]' \
