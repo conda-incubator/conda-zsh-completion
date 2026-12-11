@@ -487,45 +487,82 @@ __conda_caching_policy() {
   (( $#oldp ))
 }
 
-local -a opts help_opts json_opts env_opts channel_opts install_opts
+local -a opts help_opts json_opts output_opts env_opts channel_opts network_opts solver_opts link_opts install_opts
 
 opts=(
-    '(-h --help)'{-h,--help}'[show this help message and exit]'
-    '(-V --version)'{-V,--version}'[show program''s version number and exit]'
+    '(-h --help)'{-h,--help}'[Show this help message and exit]'
+    '(-v --verbose)'{-v,--verbose}'[Can be used multiple times. Once for detailed output, twice for INFO logging, thrice for DEBUG logging, four times for TRACE logging.]'
+    '--no-plugins[Disable all plugins that are not built into conda]'
+    '--disable-plugins[Disable the listed plugins]:plugins:'
+    '--enable-plugins[Keep the listed plugins enabled]:plugins:'
+    '(-V --version)'{-V,--version}'[Show the conda version number and exit]'
 )
 
 help_opts=(
-    '(-h --help)'{-h,--help}'[show this help message and exit]' \
+    '(-h --help)'{-h,--help}'[Show this help message and exit]' \
     )
 
 json_opts=(
-    '--json[report all output as json.]' \
+    '--json[Report all output as json. Suitable for using conda programmatically.]' \
+    )
+
+output_opts=(
+    '--console[Select the backend to use for normal output rendering.]:backend:(classic json)' \
+    '(-v --verbose)'{-v,--verbose}'[Can be used multiple times. Once for detailed output, twice for INFO logging, thrice for DEBUG logging, four times for TRACE logging.]' \
+    '(-q --quiet)'{-q,--quiet}'[Do not display progress bar.]' \
     )
 
 env_opts=(
-    '(-n --name -p --prefix)'{-n,--name}'[name of environment]:environment:__conda_envs' \
-    '(-n --name -p --prefix)'{-p,--prefix}'[full path to environment prefix]:prefix:_directories' \
+    '(-n --name -p --prefix)'{-n,--name}'[Name of environment.]:environment:__conda_envs' \
+    '(-n --name -p --prefix)'{-p,--prefix}'[Full path to environment location (i.e. prefix).]:prefix:_directories' \
+    )
+
+network_opts=(
+    '(-C --use-index-cache)'{-C,--use-index-cache}'[Use cache of channel index files, even if it has expired.]' \
+    '(-k --insecure)'{-k,--insecure}'[Allow conda to perform "insecure" SSL connections and transfers.]' \
+    '--offline[Offline mode. Don''t connect to the Internet.]' \
     )
 
 channel_opts=(
-    '(-c --channel)'{-c,--channel}'[additional channel to search for packages]:channel:__conda_channels'\
-    '--override-channels [do not search default or .condarc channels]' \
-    '--use-index-cache[use cache of channel index files]' \
-    '--use-local[use locally built packages]' \
+    '(-c --channel)'{-c,--channel}'[Additional channel to search for packages.]:channel:__conda_channels' \
+    '--use-local[Use locally built packages. Identical to ''-c local''.]' \
+    '(-O --override-channels)'{-O,--override-channels}'[Do not search default or .condarc channels. Requires --channel.]' \
+    '--repodata-fn[Specify file name of repodata on the remote server.]:repodata file:' \
+    '--experimental[Deprecated: jlap and lock no longer supported.]:experiment:(jlap lock)' \
+    '--no-lock[Disable locking when reading, updating index (repodata.json) cache.]' \
+    '(--repodata-use-zst --no-repodata-use-zst)'{--repodata-use-zst,--no-repodata-use-zst}'[Check for/do not check for repodata.json.zst. Enabled by default.]' \
+    '(--repodata-use-shards --no-repodata-use-shards)'{--repodata-use-shards,--no-repodata-use-shards}'[Use sharded repodata if available. Enabled by default.]' \
+    $network_opts
+    )
+
+solver_opts=(
+    '(--strict-channel-priority --no-channel-priority)--strict-channel-priority[Packages in lower priority channels are not considered.]' \
+    '(--strict-channel-priority --no-channel-priority)--no-channel-priority[Package version takes precedence over channel priority.]' \
+    '(--no-deps --only-deps)--no-deps[Do not install, update, remove, or change dependencies.]' \
+    '(--no-deps --only-deps)--only-deps[Only install dependencies.]' \
+    '--no-pin[Ignore pinned file.]' \
+    '--exclude-newer[Exclude packages published more recently than the given duration or date.]:duration or date:' \
+    '--solver[Choose which solver backend to use.]:solver:(classic libmamba pycosat rattler)' \
+    )
+
+link_opts=(
+    '--copy[Install all packages using copies instead of hard- or soft-linking.]' \
+    '--no-shortcuts[Don''t install start menu shortcuts]' \
+    '--shortcuts-only[Install shortcuts only for this package name.]:package:' \
+    '--clobber[Allow clobbering of overlapping file paths within packages.]' \
     )
 
 install_opts=(
-    '(-y --yes)'{-y,--yes}'[do not ask for confirmation]' \
-    '--dry-run[only display what would have been done]' \
-    '(-f --force)'{-f,--force}'[force install]' \
-    '--file[read package versions from file]:file:_path_files' \
-    '--no-deps[do not install dependencies]' \
-    '(-m --mkdir)'{-m,--mkdir}'[create prefix directory if necessary]' \
-    '--offline[offline mode, don''t connect to internet]' \
-    '--no-pin[ignore pinned file]' \
-    '(-q --quiet)'{-q,--quiet}'[do not display progress bar]'\
-    '--copy[Install all packages using copies instead of hard- or soft-linking]' \
-    '--alt-hint[Use an alternate algorithm to generate an unsatisfiable hint]' \
+    $solver_opts
+    $link_opts
+    $output_opts
+    '(-f --file)'{-f,--file}'[Read environment or package specs from a file.]:file:_path_files' \
+    '(--environment-specifier --env-spec)'{--environment-specifier,--env-spec}'[Deprecated alias for --format.]:format:(cep-24 environment-yaml env.yml conda-lock-v1 conda-lock environment.yml explicit rattler-lock-v6 pixi pixi-lock-v6 requirements.txt requirements reqs)' \
+    '--format[Override auto-detection of the input file format.]:format:(cep-24 environment-yaml env.yml conda-lock-v1 conda-lock environment.yml explicit rattler-lock-v6 pixi pixi-lock-v6 requirements.txt requirements reqs)' \
+    '(-d --dry-run)'{-d,--dry-run}'[Only display what would have been done.]' \
+    '(-y --yes)'{-y,--yes}'[Sets any confirmation values to yes automatically.]' \
+    '--download-only[Solve an environment and populate package caches without linking packages.]' \
+    '--show-channel-urls[Show channel urls.]' \
     )
 
 _arguments -C $opts \
