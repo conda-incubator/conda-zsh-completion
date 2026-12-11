@@ -5,7 +5,7 @@
 #
 # Authors: The conda-zsh-completion contributors
 # Licence: BSD-3-Clause (https://opensource.org/license/BSD-3-clause)
-# Version: 0.11
+# Version: 0.12
 # Homepage: https://github.com/conda-incubator/conda-zsh-completion
 # Demo: https://asciinema.org/a/16516
 #
@@ -96,8 +96,15 @@
 #
 # * v0.12
 #
+#    * fix licence link syntax in README (#71 esc)
+#    * re-licence under BSD-3-Clause (#70 esc)
+#    * add Zim installation instructions (#65 Liumingxun)
+#    * emphasize use of the completion cache (#64 esc)
 #    * update conda search completion (#62 esc)
 #    * Conda info: removed arg package (#61 Hanspe-3019)
+#    * support Miniconda installations via Homebrew (#59 guger)
+#    * update conda completion for newer conda versions and list only directories
+#      for prefixes (#57 Nuri Jung)
 #
 # * v0.11
 #
